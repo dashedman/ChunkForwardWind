@@ -18,13 +18,15 @@ import oshi.util.tuples.Pair;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Vector;
+import java.util.stream.Collectors;
 
 import static net.minecraft.world.level.gamerules.GameRules.RANDOM_TICK_SPEED;
 
 public class ChunkForwardWindHandler implements ServerChunkEvents.Load, ServerChunkEvents.Unload, ServerTickEvents.EndLevelTick {
     HashMap<ResourceKey<Level>, HashMap<Long, Long>> unloadTimeRegistry;
     HashMap<ResourceKey<Level>, HashMap<Long, Integer>> scheduledWindTicks;
-    int AVG_TICKS_BATCh = 20;
+    int AVG_TICKS_BATCh = 15;
+    long CHUNKS_WIND_FOR_ONE_TICK = 15;
 
     public ChunkForwardWindHandler() {
         this.unloadTimeRegistry = new HashMap<>();
@@ -56,7 +58,6 @@ public class ChunkForwardWindHandler implements ServerChunkEvents.Load, ServerCh
         long ticksPassed = currentTime - wasUnloadAt;
         // 16 * 16 * 16 = 4096 blocks in section
         long averageTicksPerBlock = (ticksPassed / 4096) * randomTickSpeed;
-//        ChunkForwardWindMod.LOGGER.info("averageTicksPerBlock {} ({})", averageTicksPerBlock, ticksPassed);
         if (averageTicksPerBlock == 0) {
             return;
         }
@@ -78,7 +79,6 @@ public class ChunkForwardWindHandler implements ServerChunkEvents.Load, ServerCh
         if (this.scheduledWindTicks.containsKey(level.dimension())) {
             this.scheduledWindTicks.get(level.dimension()).remove(key);
         }
-//        ChunkForwardWindMod.LOGGER.info("Unload {} {} {}", chunk.getPos().x(), chunk.getPos().z(), level.getDefaultClockTime());
     }
 
 
@@ -87,7 +87,17 @@ public class ChunkForwardWindHandler implements ServerChunkEvents.Load, ServerCh
         if (this.scheduledWindTicks.containsKey(level.dimension())) {
             HashMap<Long, Integer> scheduledForLevel = this.scheduledWindTicks.get(level.dimension());
 
-            HashMap<Long, Integer> copy = new HashMap<>(scheduledForLevel);
+            HashMap<Long, Integer> copy = scheduledForLevel.entrySet().stream()
+                    .limit(CHUNKS_WIND_FOR_ONE_TICK)
+                    .collect(
+                            Collectors.toMap(
+                                Map.Entry::getKey,
+                                Map.Entry::getValue,
+                                (prev, next) -> next,
+                                HashMap::new
+                            )
+                    );
+
             for (Map.Entry<Long, Integer> e : copy.entrySet()) {
                 int shouldBeTicked;
                 ChunkPos chunkPos = ChunkPos.unpack(e.getKey());
