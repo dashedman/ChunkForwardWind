@@ -8,23 +8,20 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
-import org.jspecify.annotations.NonNull;
 import oshi.util.tuples.Pair;
+import oshi.util.tuples.Triplet;
 
-import java.util.HashMap;
-import java.util.Map;
-import java.util.Vector;
-import java.util.stream.Collectors;
+import java.util.*;
 
-import static net.minecraft.world.level.gamerules.GameRules.RANDOM_TICK_SPEED;
 
-public class ChunkForwardWindHandler implements ServerChunkEvents.Load, ServerChunkEvents.Unload, ServerTickEvents.EndLevelTick {
+public class ChunkForwardWindHandler implements ServerChunkEvents.Load, ServerChunkEvents.Unload, ServerTickEvents.EndWorldTick {
     HashMap<ResourceKey<Level>, HashMap<Long, Long>> unloadTimeRegistry;
-    HashMap<ResourceKey<Level>, HashMap<Long, Integer>> scheduledWindTicks;
+    HashMap<ResourceKey<Level>, PriorityQueue<Triplet<Long, Integer, Integer>>> scheduledWindTicks;
     int AVG_TICKS_BATCh = 15;
     long CHUNKS_WIND_FOR_ONE_TICK = 15;
 
@@ -35,26 +32,22 @@ public class ChunkForwardWindHandler implements ServerChunkEvents.Load, ServerCh
     }
 
     @Override
-    public void onChunkLoad(@NonNull ServerLevel level, @NonNull LevelChunk chunk, boolean generated) {
-        if (generated) {
-            return;
-        }
-
+    public void onChunkLoad(ServerLevel level, LevelChunk chunk) {
         ChunkPos chunkPos = chunk.getPos();
-        long key = chunkPos.pack();
+        long key = chunkPos.toLong();
         var levelRegistry = this.unloadTimeRegistry.get(level.dimension());
         Long wasUnloadAt;
         if (levelRegistry == null) {
             return;
         } else {
-            wasUnloadAt = levelRegistry.get(key);
+            wasUnloadAt = levelRegistry.remove(key);
             if (wasUnloadAt == null) {
                 return;
             }
         }
 
-        int randomTickSpeed = level.getGameRules().get(RANDOM_TICK_SPEED);
-        long currentTime = level.getDefaultClockTime();
+        int randomTickSpeed = level.getGameRules().getInt(GameRules.RULE_RANDOMTICKING);
+        long currentTime = level.getDayTime();
         long ticksPassed = currentTime - wasUnloadAt;
         // 16 * 16 * 16 = 4096 blocks in section
         long averageTicksPerBlock = (ticksPassed / 4096) * randomTickSpeed;
@@ -63,56 +56,82 @@ public class ChunkForwardWindHandler implements ServerChunkEvents.Load, ServerCh
         }
 
         if (!this.scheduledWindTicks.containsKey(level.dimension())) {
-            this.scheduledWindTicks.put(level.dimension(), new HashMap<>());
+            this.scheduledWindTicks.put(level.dimension(), new PriorityQueue<>(
+                    // compare distances to chunk holder, first nearest
+                    Comparator.comparing(Triplet::getC)
+            ));
         }
-        this.scheduledWindTicks.get(level.dimension()).put(key, (int) averageTicksPerBlock);
+
+        // get nearest player to chunk
+        Optional<Integer> player_dist_opt = level.players().stream()
+                // get distances to chunk
+                .map(
+                        p -> Math.max(Math.abs(p.getBlockX() / 16 - chunkPos.x), Math.abs(p.getBlockZ() / 16 - chunkPos.z))
+                )
+                // filter force loaded chunks
+                .filter(player_dist -> player_dist < 16)
+                // get nearest distance
+                .min(Comparator.comparing(player_dist -> player_dist));
+        if (player_dist_opt.isEmpty()) {
+            return;
+        }
+
+        this.scheduledWindTicks.get(level.dimension()).add(
+                new Triplet<>(key, (int) averageTicksPerBlock, player_dist_opt.get())
+        );
     }
 
     @Override
     public void onChunkUnload(ServerLevel level, LevelChunk chunk) {
-        long key = chunk.getPos().pack();
+        long key = chunk.getPos().toLong();
         if (!this.unloadTimeRegistry.containsKey(level.dimension())) {
             this.unloadTimeRegistry.put(level.dimension(), new HashMap<>());
         }
-        this.unloadTimeRegistry.get(level.dimension()).put(key, level.getDefaultClockTime());
-
-        if (this.scheduledWindTicks.containsKey(level.dimension())) {
-            this.scheduledWindTicks.get(level.dimension()).remove(key);
-        }
+        this.unloadTimeRegistry.get(level.dimension()).put(key, level.getDayTime());
     }
 
 
     @Override
     public void onEndTick(ServerLevel level) {
         if (this.scheduledWindTicks.containsKey(level.dimension())) {
-            HashMap<Long, Integer> scheduledForLevel = this.scheduledWindTicks.get(level.dimension());
+            PriorityQueue<Triplet<Long, Integer, Integer>> scheduledForLevel = this.scheduledWindTicks.get(level.dimension());
+            if (scheduledForLevel.isEmpty()) {
+                return;
+            }
+            HashMap<Long, Long> unloadedAt = this.unloadTimeRegistry.get(level.dimension());
 
-            HashMap<Long, Integer> copy = scheduledForLevel.entrySet().stream()
-                    .limit(CHUNKS_WIND_FOR_ONE_TICK)
-                    .collect(
-                            Collectors.toMap(
-                                Map.Entry::getKey,
-                                Map.Entry::getValue,
-                                (prev, next) -> next,
-                                HashMap::new
-                            )
-                    );
+            Vector<Triplet<Long, Integer, Integer>> toReschedule = new Vector<>((int) CHUNKS_WIND_FOR_ONE_TICK);
 
-            for (Map.Entry<Long, Integer> e : copy.entrySet()) {
+            int processedSchedules = 0;
+            while (processedSchedules < CHUNKS_WIND_FOR_ONE_TICK && !scheduledForLevel.isEmpty()) {
+                Triplet<Long, Integer, Integer> schedule = scheduledForLevel.remove();
+                if (unloadedAt != null && unloadedAt.containsKey(schedule.getA())) {
+                    // if chunk in unloaded - ignore
+                    continue;
+                }
+                processedSchedules++;
+
                 int shouldBeTicked;
-                ChunkPos chunkPos = ChunkPos.unpack(e.getKey());
-                // decrease
-                if (e.getValue() <= AVG_TICKS_BATCh) {
-                    shouldBeTicked = e.getValue();
-                    scheduledForLevel.remove(e.getKey());
+                ChunkPos chunkPos = new ChunkPos(schedule.getA());
+
+                if (schedule.getB() <= AVG_TICKS_BATCh) {
+                    // remove
+                    shouldBeTicked = schedule.getB();
                 } else {
+                    // decrease and reschedule
                     shouldBeTicked = AVG_TICKS_BATCh;
-                    scheduledForLevel.put(e.getKey(), e.getValue() - shouldBeTicked);
+                    toReschedule.add(new Triplet<>(
+                            schedule.getA(),
+                            schedule.getB() - shouldBeTicked,
+                            schedule.getC()
+                    ));
                 }
 
-                LevelChunk chunk = level.getChunk(chunkPos.x(), chunkPos.z());
+                LevelChunk chunk = level.getChunk(chunkPos.x, chunkPos.z);
                 this.forwardWindChunkTicks(level, chunk, shouldBeTicked);
             }
+
+            scheduledForLevel.addAll(toReschedule);
         }
     }
 

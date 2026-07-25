@@ -5,7 +5,7 @@
 	"name": "Chunk Forward Wind Mod",
 	"description": "The mod simulates random block ticks for loaded chunks during the time they were unloaded.",
 	"authors": [
-		"Me!"
+		"dashedman"
 	],
 	"contact": {
 		"sources": "https://https://github.com/dashedman/ChunkForwardWind"
@@ -19,8 +19,8 @@
 	},
 	"depends": {
 		"fabricloader": ">=0.19.3",
-		"minecraft": "~26.1.2",
-		"java": ">=25",
+		"minecraft": ">=1.21",
+		"java": ">=21",
 		"fabric-api": "*"
 	}
 }
