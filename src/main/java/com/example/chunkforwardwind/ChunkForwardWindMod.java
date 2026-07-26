@@ -18,8 +18,9 @@ public class ChunkForwardWindMod implements ModInitializer {
     public void onInitialize() {
 
         ChunkForwardWindHandler handler = new ChunkForwardWindHandler();
-        ServerChunkEvents.CHUNK_LOAD.register(handler);
-        ServerChunkEvents.CHUNK_UNLOAD.register(handler);
+//        ServerChunkEvents.CHUNK_LOAD.register(handler);
+//        ServerChunkEvents.CHUNK_UNLOAD.register(handler);
+        ServerChunkEvents.FULL_CHUNK_STATUS_CHANGE.register(handler);
         ServerTickEvents.END_LEVEL_TICK.register(handler);
         LOGGER.info("Loaded");
     }

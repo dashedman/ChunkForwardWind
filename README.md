@@ -1,9 +1,23 @@
-# Example Mod
+# Chunk Forward Wind Mod
 
-## Setup
+The mod simulates random block ticks for loaded chunks during the time they were unloaded.
 
-For setup instructions, please see the [Fabric Documentation page](https://docs.fabricmc.net/develop/getting-started/creating-a-project#setting-up) related to the IDE that you are using.
+---
 
-## License
+## Features
 
-This template is available under the CC0 license. Feel free to learn from it and incorporate it in your own projects.
+- Grow plants with no wasting time (crop/bamboo/sugar cane/vanes/kelp/cactus/trees/another plants...).
+- Ignite all that possible around lava pools.
+- Grow up amethyst buds.
+- Turtle eggs.
+- Copper blocks.
+- And many another `random ticks` events...
+
+--- 
+
+## How to Test mod
+
+1. Plant some crop or bamboo or sugar cane.
+2. Run away of plant place on distance in 32 chunks (512 blocks). You can use `/tp ~ ~ ~600`.
+3. Wait for some time. You can use `/time add 5d`
+4. Return to this place and see result
